@@ -5,7 +5,7 @@ from torch.utils.data import TensorDataset, DataLoader
 import pathlib
 import cv2
 from sklearn.model_selection import train_test_split
-
+import matplotlib.pyplot as plt
 
 
 # ----- CHECK GPU -----
@@ -64,16 +64,23 @@ test_loader = DataLoader(TensorDataset(to_tensor(X_test), to_tensor(y_test)), ba
 # ----- SRCNN MODEL -----
 # SRCNN Model Implementation (9-1-5)
 model = nn.Sequential(
-    nn.Conv2d(1, 64, kernel_size=9, padding=4), nn.ReLU(),
-    nn.Conv2d(64, 32, kernel_size=1, padding=0), nn.ReLU(),
-    nn.Conv2d(32, 1, kernel_size=5, padding=2),
+    nn.Conv2d(1, 64, kernel_size=9, padding=0), 
+    nn.ReLU(),
+    nn.Conv2d(64, 32, kernel_size=5, padding=0), 
+    nn.ReLU(),
+    nn.Conv2d(32, 1, kernel_size=5, padding=0),
 ).to(device)
- 
-loss_fn = nn.MSELoss()
+
 optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+
+loss_fn = nn.MSELoss()
+
  
 # Train
-epochs = 20
+epochs = 1500
+# >>>>>>>>>> ADDED: per-epoch history for plots >>>>>>>>>>
+train_losses, test_losses, test_psnrs = [], [], []
+# <<<<<<<<<< END ADDED <<<<<<<<<<
 for epoch in range(epochs):
     model.train()
     total_loss = 0.0
@@ -87,6 +94,22 @@ for epoch in range(epochs):
  
         total_loss += loss.item() * len(lr_batch)
     print(f"Epoch {epoch + 1}/{epochs}  loss: {total_loss / len(train_loader.dataset):.6f}")
+
+    # >>>>>>>>>> ADDED: record train loss, then evaluate test loss and PSNR this epoch >>>>>>>>>>
+    train_losses.append(total_loss / len(train_loader.dataset))
+    model.eval()
+    epoch_test_loss, epoch_psnrs = 0.0, []
+    with torch.no_grad():
+        for lr_img, hr_img in test_loader:
+            lr_img, hr_img = lr_img.to(device), hr_img.to(device)
+            sr_img = model(lr_img)
+            epoch_test_loss += loss_fn(sr_img, hr_img).item() * len(lr_img)  # same loss as training
+            mse = torch.mean((sr_img.clamp(0, 1) - hr_img) ** 2)            # same PSNR as final evaluation
+            epoch_psnrs.append(10 * torch.log10(1 / mse).item())
+    test_losses.append(epoch_test_loss / len(test_loader.dataset))
+    test_psnrs.append(np.mean(epoch_psnrs))
+    print(f"    test loss: {test_losses[-1]:.6f}  test PSNR: {test_psnrs[-1]:.2f} dB")
+    # <<<<<<<<<< END ADDED <<<<<<<<<<
  
 # Evaluate on the test set
 model.eval()
@@ -97,23 +120,34 @@ with torch.no_grad():
         mse = torch.mean((sr_img - hr_img.to(device)) ** 2)
         psnrs.append(10 * torch.log10(1 / mse).item())
 print(f"Test PSNR: {np.mean(psnrs):.2f} dB")
- 
+
 # Save the trained weights
 torch.save(model.state_dict(), "./Models/srcnn.pth")
 
+# Plot trainig loss
+pathlib.Path("./Plots").mkdir(exist_ok=True)
 
+# >>>>>>>>>> CHANGED: the original line (kept below, commented out) plotted the last
+# epoch's loss repeated for every epoch, giving a flat line. Now uses the recorded history. >>>>>>>>>>
+# plt.plot(range(1, epochs + 1), [total_loss / len(train_loader.dataset) for _ in range(epochs)], marker='o')
+plt.plot(range(1, epochs + 1), train_losses, marker='o', label="Train")
+# <<<<<<<<<< END CHANGED <<<<<<<<<<
+# >>>>>>>>>> ADDED: test loss on the same axes >>>>>>>>>>
+plt.plot(range(1, epochs + 1), test_losses, marker='o', label="Test")
+plt.legend()
+# <<<<<<<<<< END ADDED <<<<<<<<<<
+plt.title("Training Loss")
+plt.xlabel("Epoch")
+plt.ylabel("Loss")
+plt.savefig("./Plots/training_loss.png")
+plt.show()
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+# >>>>>>>>>> ADDED: test PSNR per epoch >>>>>>>>>>
+plt.figure()
+plt.plot(range(1, epochs + 1), test_psnrs, marker='o')
+plt.title("Test PSNR")
+plt.xlabel("Epoch")
+plt.ylabel("PSNR (dB)")
+plt.savefig("./Plots/test_psnr.png")
+plt.show()
+# <<<<<<<<<< END ADDED <<<<<<<<<<
