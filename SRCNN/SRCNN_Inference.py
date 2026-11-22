@@ -5,8 +5,8 @@ import torch
 import torch.nn as nn
 
 BASE_DIR = pathlib.Path(__file__).resolve().parents[1]
-WEIGHTS = BASE_DIR / 'SRCNN' / 'Models' / 'srcnn.pth'
-INPUT = BASE_DIR / 'Data' / 'SRCNN' / 'lr' / 'x4' / '15.jpg'   # a low-resolution colour image
+WEIGHTS = BASE_DIR / 'SRCNN' / 'Models' / 'srcnn_best.pth'
+INPUT = BASE_DIR / 'Data' / 'SRCNN' / 'lr' / 'x4' / '111.jpg'   # a low-resolution colour image
 OUTPUT_DIR = BASE_DIR / 'Results'
 r = 4
 
@@ -15,7 +15,7 @@ device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 # Rebuild the exact architecture used in training, then load the weights into it
 model = nn.Sequential(
     nn.Conv2d(1, 64, kernel_size=9, padding=4), nn.ReLU(),
-    nn.Conv2d(64, 32, kernel_size=1, padding=0), nn.ReLU(),
+    nn.Conv2d(64, 32, kernel_size=5, padding=2), nn.ReLU(),
     nn.Conv2d(32, 1, kernel_size=5, padding=2),
 ).to(device)
 model.load_state_dict(torch.load(WEIGHTS, map_location=device))

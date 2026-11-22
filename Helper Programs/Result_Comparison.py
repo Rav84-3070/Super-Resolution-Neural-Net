@@ -8,7 +8,7 @@ import numpy as np
 # Configuration
 # ---------------------------------------------------------------------------
 SCALE = 4
-IMAGE_ID = '15'
+IMAGE_ID = '83'
 
 BASE_DIR = pathlib.Path(__file__).resolve().parents[1]
 LR_PATH = BASE_DIR / 'Data' / 'SRCNN' / 'lr' / f'x{SCALE}' / f'{IMAGE_ID}.jpg'

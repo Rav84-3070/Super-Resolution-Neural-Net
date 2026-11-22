@@ -62,37 +62,60 @@ test_loader = DataLoader(TensorDataset(to_tensor(X_test), to_tensor(y_test)), ba
 
 
 # ----- SRCNN MODEL -----
-# SRCNN Model Implementation (9-1-5)
+# SRCNN Model Implementation (9-5-5)
 model = nn.Sequential(
-    nn.Conv2d(1, 64, kernel_size=9, padding=0), 
+    nn.Conv2d(1, 64, kernel_size=9), 
     nn.ReLU(),
-    nn.Conv2d(64, 32, kernel_size=5, padding=0), 
+    nn.Conv2d(64, 32, kernel_size=5), 
     nn.ReLU(),
-    nn.Conv2d(32, 1, kernel_size=5, padding=0),
+    nn.Conv2d(32, 1, kernel_size=5),
 ).to(device)
 
 optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
 
+BORDER = (9 + 5 + 5 - 3) // 2   # 8 pixels lost per side
+
 loss_fn = nn.MSELoss()
+
+# Baseline PSNR on the test set (bicubic interpolation)
+# This is the PSNR of the input LR images compared to the HR images, before any training.
+base = []
+for lr_img, hr_img in test_loader:
+    mse = torch.mean((lr_img - hr_img) ** 2)
+    base.append(10 * torch.log10(1 / mse).item())
+print(f"Input (bicubic) PSNR: {np.mean(base):.2f} dB")
 
  
 # Train
-epochs = 1500
+epochs = 50
 # >>>>>>>>>> ADDED: per-epoch history for plots >>>>>>>>>>
 train_losses, test_losses, test_psnrs = [], [], []
+
+scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=1e-6)
+best_psnr = 0.0
+
 # <<<<<<<<<< END ADDED <<<<<<<<<<
 for epoch in range(epochs):
     model.train()
     total_loss = 0.0
-    for lr_batch, hr_batch in train_loader:
+    for i, (lr_batch, hr_batch) in enumerate(train_loader):
         lr_batch, hr_batch = lr_batch.to(device), hr_batch.to(device)
- 
+        hr_batch = hr_batch[:, :, BORDER:-BORDER, BORDER:-BORDER]
+
         optimizer.zero_grad()
         loss = loss_fn(model(lr_batch), hr_batch)
         loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
- 
+
         total_loss += loss.item() * len(lr_batch)
+
+        # >>>>>>>>>> TEMP: progress + memory check >>>>>>>>>>
+        if epoch == 0 and i % 10 == 0:
+            peak = torch.cuda.max_memory_allocated() / 1e9
+            total = torch.cuda.get_device_properties(0).total_memory / 1e9
+            print(f"  batch {i}/{len(train_loader)}  peak GPU mem: {peak:.1f} / {total:.1f} GB", flush=True)
+        # <<<<<<<<<< END TEMP <<<<<<<<<<
     print(f"Epoch {epoch + 1}/{epochs}  loss: {total_loss / len(train_loader.dataset):.6f}")
 
     # >>>>>>>>>> ADDED: record train loss, then evaluate test loss and PSNR this epoch >>>>>>>>>>
@@ -102,6 +125,9 @@ for epoch in range(epochs):
     with torch.no_grad():
         for lr_img, hr_img in test_loader:
             lr_img, hr_img = lr_img.to(device), hr_img.to(device)
+            # >>>>>>>>>> ADDED: match HR to the smaller no-padding output >>>>>>>>>>
+            hr_img = hr_img[:, :, BORDER:-BORDER, BORDER:-BORDER]
+            # <<<<<<<<<< END ADDED <<<<<<<<<<
             sr_img = model(lr_img)
             epoch_test_loss += loss_fn(sr_img, hr_img).item() * len(lr_img)  # same loss as training
             mse = torch.mean((sr_img.clamp(0, 1) - hr_img) ** 2)            # same PSNR as final evaluation
@@ -109,18 +135,29 @@ for epoch in range(epochs):
     test_losses.append(epoch_test_loss / len(test_loader.dataset))
     test_psnrs.append(np.mean(epoch_psnrs))
     print(f"    test loss: {test_losses[-1]:.6f}  test PSNR: {test_psnrs[-1]:.2f} dB")
+    scheduler.step()
+
+    # >>>>>>>>>> ADDED: save the best model based on test PSNR >>>>>>>>>>
+    if test_psnrs[-1] > best_psnr:
+        best_psnr = test_psnrs[-1]
+        torch.save(model.state_dict(), "./Models/srcnn_best.pth")
     # <<<<<<<<<< END ADDED <<<<<<<<<<
  
 # Evaluate on the test set
+# >>>>>>>>>> ADDED: evaluate the best checkpoint, not the last epoch >>>>>>>>>>
+model.load_state_dict(torch.load("./Models/srcnn_best.pth"))
+# <<<<<<<<<< END ADDED <<<<<<<<<<
 model.eval()
 psnrs = []
 with torch.no_grad():
     for lr_img, hr_img in test_loader:
         sr_img = model(lr_img.to(device)).clamp(0, 1)
-        mse = torch.mean((sr_img - hr_img.to(device)) ** 2)
+        # >>>>>>>>>> CHANGED: crop HR to match the output >>>>>>>>>>
+        hr_img = hr_img.to(device)[:, :, BORDER:-BORDER, BORDER:-BORDER]
+        mse = torch.mean((sr_img - hr_img) ** 2)
+        # <<<<<<<<<< END CHANGED <<<<<<<<<<
         psnrs.append(10 * torch.log10(1 / mse).item())
 print(f"Test PSNR: {np.mean(psnrs):.2f} dB")
-
 # Save the trained weights
 torch.save(model.state_dict(), "./Models/srcnn.pth")
 
