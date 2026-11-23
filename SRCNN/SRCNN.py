@@ -87,7 +87,7 @@ print(f"Input (bicubic) PSNR: {np.mean(base):.2f} dB")
 
  
 # Train
-epochs = 50
+epochs = 2000
 # >>>>>>>>>> ADDED: per-epoch history for plots >>>>>>>>>>
 train_losses, test_losses, test_psnrs = [], [], []
 

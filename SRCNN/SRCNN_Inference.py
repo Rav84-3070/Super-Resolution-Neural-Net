@@ -6,7 +6,7 @@ import torch.nn as nn
 
 BASE_DIR = pathlib.Path(__file__).resolve().parents[1]
 WEIGHTS = BASE_DIR / 'SRCNN' / 'Models' / 'srcnn_best.pth'
-INPUT = BASE_DIR / 'Data' / 'SRCNN' / 'lr' / 'x4' / '111.jpg'   # a low-resolution colour image
+INPUT = BASE_DIR / 'Data' / 'SRCNN' / 'lr' / 'x4' / '11.jpg'   # a low-resolution colour image
 OUTPUT_DIR = BASE_DIR / 'Results'
 r = 4
 
