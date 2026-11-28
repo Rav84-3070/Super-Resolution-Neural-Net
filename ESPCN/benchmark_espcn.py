@@ -1,10 +1,8 @@
-"""Test ESPCN reconstruction quality and inference speed."""
 import argparse
 import csv
 import json
 from pathlib import Path
 from time import perf_counter
-
 import numpy as np
 import torch
 from skimage.metrics import peak_signal_noise_ratio, structural_similarity
@@ -28,7 +26,6 @@ def get_model(checkpoint, device):
 
 
 def conv_macs(model, lr_height, lr_width):
-    """Estimate convolution multiply-accumulate operations."""
     total, h, w = 0, lr_height, lr_width
     for layer in model.net:
         if isinstance(layer, torch.nn.Conv2d):
