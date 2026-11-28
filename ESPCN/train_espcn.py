@@ -9,14 +9,14 @@ from pathlib import Path
 import numpy as np
 import torch
 from torch import nn
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import DataLoader, Subset
 
 from espcn import ESPCN
-from pairs import read_pairs
+from pairs import pair_dataset
 
 
 def run_epoch(model, loader, device, optimizer=None):
-    # Use the same loop for training and validation
+    # Training and validation use the same forward pass. Only training updates the weights
     training = optimizer is not None
     model.train(training)
     total_squared_error, total_pixels = 0.0, 0
@@ -26,7 +26,7 @@ def run_epoch(model, loader, device, optimizer=None):
             if training:
                 optimizer.zero_grad(set_to_none=True)
             prediction = model(lr)
-            # Compare predicted HR image against the target
+            # MSE = average squared difference between the prediction and the HR target
             loss = nn.functional.mse_loss(prediction, hr)
             if training:
                 loss.backward()
@@ -54,8 +54,9 @@ def write_plot(history, output):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--pairs', required=True, help='NPZ file from Rafael; see README')
+    p.add_argument('--pairs', required=True, help='Shared Data directory or prepared NPZ file')
     p.add_argument('--scale', type=int, choices=(2, 4, 6), default=4)
+    p.add_argument('--max-pairs', type=int, help='Limit each split for a quick data check')
     p.add_argument('--epochs', type=int, default=10)
     p.add_argument('--batch-size', type=int, default=16)
     p.add_argument('--learning-rate', type=float, default=1e-3)
@@ -77,20 +78,25 @@ def main():
     if device_type == 'mps' and not torch.backends.mps.is_available():
         p.error('MPS requested but unavailable')
     device = torch.device(device_type)
-    # Load the image pairs from the shared dataset
-    train_lr, train_hr = read_pairs(args.pairs, 'train', args.scale)
-    val_lr, val_hr = read_pairs(args.pairs, 'val', args.scale)
-    train = DataLoader(TensorDataset(torch.from_numpy(train_lr), torch.from_numpy(train_hr)), batch_size=args.batch_size, shuffle=True)
-    val = DataLoader(TensorDataset(torch.from_numpy(val_lr), torch.from_numpy(val_hr)), batch_size=args.batch_size)
+    # Read Rafael’s LR and HR pairs using the shared source-image split
+    train_pairs = pair_dataset(args.pairs, 'train', args.scale)
+    val_pairs = pair_dataset(args.pairs, 'val', args.scale)
+    if args.max_pairs is not None:
+        if args.max_pairs < 1:
+            p.error('--max-pairs must be positive')
+        train_pairs = Subset(train_pairs, range(min(len(train_pairs), args.max_pairs)))
+        val_pairs = Subset(val_pairs, range(min(len(val_pairs), args.max_pairs)))
+    train = DataLoader(train_pairs, batch_size=args.batch_size, shuffle=True)
+    val = DataLoader(val_pairs, batch_size=args.batch_size)
     model = ESPCN(scale=args.scale, hidden=args.hidden).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
-    (out / 'config.json').write_text(json.dumps({**vars(args), 'device_used': str(device), 'train_count': len(train_lr), 'val_count': len(val_lr)}, indent=2))
-    print(f'Device: {device}; {len(train_lr)} training pairs, {len(val_lr)} validation pairs')
+    (out / 'config.json').write_text(json.dumps({**vars(args), 'device_used': str(device), 'train_count': len(train_pairs), 'val_count': len(val_pairs)}, indent=2))
+    print(f'Device: {device}; {len(train_pairs)} training pairs, {len(val_pairs)} validation pairs')
     best = float('inf')
     history = []
-    # Train, check validation loss, and save the best version
+    # Keep the weights from the epoch with the lowest validation MSE
     for n in range(1, args.epochs + 1):
         train_mse = run_epoch(model, train, device, optimizer)
         val_mse = run_epoch(model, val, device)
@@ -107,7 +113,7 @@ def main():
         writer = csv.DictWriter(file, fieldnames=history[0].keys())
         writer.writeheader()
         writer.writerows(history)
-    # Save the loss curves for the report
+    # Plot both losses so we can see when validation stops improving
     write_plot(history, out / 'learning_curves.png')
     print(f'Saved best checkpoint, config, history CSV, and learning curves in {out}')
 

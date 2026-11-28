@@ -1,14 +1,16 @@
+"""Test ESPCN reconstruction quality and inference speed."""
 import argparse
 import csv
 import json
 from pathlib import Path
 from time import perf_counter
+
 import numpy as np
 import torch
 from skimage.metrics import peak_signal_noise_ratio, structural_similarity
 
 from espcn import ESPCN
-from pairs import read_pairs
+from pairs import FolderPairs, pair_dataset
 
 
 def sync(device):
@@ -26,6 +28,7 @@ def get_model(checkpoint, device):
 
 
 def conv_macs(model, lr_height, lr_width):
+    """Estimate convolution multiply-accumulate operations."""
     total, h, w = 0, lr_height, lr_width
     for layer in model.net:
         if isinstance(layer, torch.nn.Conv2d):
@@ -55,21 +58,23 @@ def main():
         p.error(f'{chosen} requested but unavailable')
     device = torch.device(chosen)
     model, ckpt = get_model(args.checkpoint, device)
-    lr, hr = read_pairs(args.pairs, 'test', ckpt['scale'])
-    if min(hr.shape[2:]) < 7:
+    pairs = pair_dataset(args.pairs, 'test', ckpt['scale'])
+    first_lr, first_hr = pairs[0]
+    srcnn_comparison = isinstance(pairs, FolderPairs)
+    if min(first_hr.shape[1:]) < 7:
         p.error('SSIM requires test images at least 7x7 pixels')
-    # Run the model on the held-out test images
+    # Use the held-out images once the best checkpoint has been picked
     rows = []
     with torch.inference_mode():
-        for i in range(len(lr)):
-            x = torch.from_numpy(lr[i:i+1]).to(device)
-            target = hr[i].transpose(1, 2, 0)
-            # Warm up first so the first pass does not affect timing
+        for i, (lr, hr) in enumerate(pairs):
+            x = torch.from_numpy(lr[None]).to(device)
+            target = hr.transpose(1, 2, 0)
+            # Run a few warmup passes so GPU startup does not affect timing
             for _ in range(args.warmup):
                 model(x)
             sync(device)
             durations = []
-            # Time repeated forward passes and use the median
+            # Wait for each GPU pass to finish before reading the clock
             for _ in range(args.repeats):
                 sync(device)
                 start = perf_counter()
@@ -77,12 +82,21 @@ def main():
                 sync(device)
                 durations.append(1000 * (perf_counter() - start))
             pred = result[0].clamp(0, 1).cpu().numpy().transpose(1, 2, 0)
-            # Quality is measured against the original HR image
-            rows.append({'sample': i, 'method': 'ESPCN', 'scale': ckpt['scale'],
-                         'psnr_db': float(peak_signal_noise_ratio(target, pred, data_range=1)),
+            # Compare each prediction against its matching HR image
+            sample = i
+            psnr_target, psnr_pred = target, pred
+            if srcnn_comparison:
+                import cv2
+                sample = pairs.names[i]
+                target_rgb = np.rint(target * 255).astype(np.uint8)
+                psnr_target = cv2.cvtColor(target_rgb, cv2.COLOR_RGB2YCrCb)[8:-8, 8:-8, 0] / 255.0
+                # Keep the predicted Y values as floats, like Rafael does for SRCNN
+                psnr_pred = (0.299 * pred[:, :, 0] + 0.587 * pred[:, :, 1] + 0.114 * pred[:, :, 2])[8:-8, 8:-8]
+            rows.append({'sample': sample, 'method': 'ESPCN', 'scale': ckpt['scale'],
+                         'psnr_db': float(peak_signal_noise_ratio(psnr_target, psnr_pred, data_range=1)),
                          'ssim': float(structural_similarity(target, pred, data_range=1, channel_axis=2)),
                          'median_ms': float(np.median(durations))})
-    # Keep per-image values as well as a summary
+    # Save each image’s scores so we can check where the model struggles
     target = Path(args.output)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open('w', newline='') as file:
@@ -92,8 +106,10 @@ def main():
     summary = {'method': 'ESPCN', 'scale': int(ckpt['scale']), 'device': str(device),
                'test_count': len(rows), 'repeats_per_image': args.repeats, 'warmup_per_image': args.warmup,
                'parameters': sum(p.numel() for p in model.parameters()),
-               'conv_macs_per_image': conv_macs(model, lr.shape[2], lr.shape[3]),
-               'lr_shape_chw': list(lr.shape[1:]), 'hr_shape_chw': list(hr.shape[1:]),
+               'conv_macs_per_image': conv_macs(model, *first_lr.shape[1:]),
+               'lr_shape_chw': list(first_lr.shape), 'hr_shape_chw': list(first_hr.shape),
+               'psnr_protocol': 'Y, crop 8 px' if srcnn_comparison else 'RGB, full image',
+               'ssim_protocol': 'RGB, full image',
                'mean_psnr_db': float(np.mean([r['psnr_db'] for r in rows])),
                'mean_ssim': float(np.mean([r['ssim'] for r in rows])),
                'median_image_latency_ms': float(np.median([r['median_ms'] for r in rows]))}

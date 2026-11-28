@@ -14,13 +14,13 @@ class ESPCN(nn.Module):
         if channels != 3:
             raise ValueError('This implementation expects RGB images (3 channels)')
         self.scale, self.channels, self.hidden = scale, channels, hidden
-        # Extract features at low resolution, then upscale at the end
+        # Extract features on the small image so most of the work happens before upscaling
         self.net = nn.Sequential(
             nn.Conv2d(channels, hidden, kernel_size=5, padding=2),
             nn.Tanh(),
             nn.Conv2d(hidden, hidden // 2, kernel_size=3, padding=1),
             nn.Tanh(),
-            # Pixel shuffle needs 3 * r^2 channels for RGB output
+            # Each LR pixel needs r*r output values for each of the three RGB channels
             nn.Conv2d(hidden // 2, channels * scale**2, kernel_size=3, padding=1),
             nn.PixelShuffle(scale),
         )
@@ -31,7 +31,7 @@ class ESPCN(nn.Module):
 
 if __name__ == '__main__':
     import torch
-    # Quick check that the output sizes are right
+    # Check that pixel shuffle makes the image r times wider and taller
     for r in (2, 4, 6):
         net = ESPCN(scale=r)
         out = net(torch.rand(2, 3, 12, 16))
