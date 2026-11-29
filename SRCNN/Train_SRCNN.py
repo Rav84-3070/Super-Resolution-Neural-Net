@@ -6,6 +6,7 @@ import pathlib
 import cv2
 from sklearn.model_selection import train_test_split
 import matplotlib.pyplot as plt
+from SRCNN.model import build_srcnn
 
 
 # ----- CHECK GPU -----
@@ -62,16 +63,9 @@ test_loader = DataLoader(TensorDataset(to_tensor(X_test), to_tensor(y_test)), ba
 
 
 # ----- SRCNN MODEL -----
-# SRCNN Model Implementation (9-5-5)
-model = nn.Sequential(
-    nn.Conv2d(1, 64, kernel_size=9), 
-    nn.ReLU(),
-    nn.Conv2d(64, 32, kernel_size=5), 
-    nn.ReLU(),
-    nn.Conv2d(32, 1, kernel_size=5),
-).to(device)
+srcnn = build_srcnn().to(device)
 
-optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+optimizer = torch.optim.Adam(srcnn.parameters(), lr=1e-4)
 
 BORDER = (9 + 5 + 5 - 3) // 2   # 8 pixels lost per side
 
@@ -96,16 +90,16 @@ best_psnr = 0.0
 
 # <<<<<<<<<< END ADDED <<<<<<<<<<
 for epoch in range(epochs):
-    model.train()
+    srcnn.train()
     total_loss = 0.0
     for i, (lr_batch, hr_batch) in enumerate(train_loader):
         lr_batch, hr_batch = lr_batch.to(device), hr_batch.to(device)
         hr_batch = hr_batch[:, :, BORDER:-BORDER, BORDER:-BORDER]
 
         optimizer.zero_grad()
-        loss = loss_fn(model(lr_batch), hr_batch)
+        loss = loss_fn(srcnn(lr_batch), hr_batch)
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+        torch.nn.utils.clip_grad_norm_(srcnn.parameters(), max_norm=1.0)
         optimizer.step()
 
         total_loss += loss.item() * len(lr_batch)
@@ -120,7 +114,7 @@ for epoch in range(epochs):
 
     # >>>>>>>>>> ADDED: record train loss, then evaluate test loss and PSNR this epoch >>>>>>>>>>
     train_losses.append(total_loss / len(train_loader.dataset))
-    model.eval()
+    srcnn.eval()
     epoch_test_loss, epoch_psnrs = 0.0, []
     with torch.no_grad():
         for lr_img, hr_img in test_loader:
@@ -128,7 +122,7 @@ for epoch in range(epochs):
             # >>>>>>>>>> ADDED: match HR to the smaller no-padding output >>>>>>>>>>
             hr_img = hr_img[:, :, BORDER:-BORDER, BORDER:-BORDER]
             # <<<<<<<<<< END ADDED <<<<<<<<<<
-            sr_img = model(lr_img)
+            sr_img = srcnn(lr_img)
             epoch_test_loss += loss_fn(sr_img, hr_img).item() * len(lr_img)  # same loss as training
             mse = torch.mean((sr_img.clamp(0, 1) - hr_img) ** 2)            # same PSNR as final evaluation
             epoch_psnrs.append(10 * torch.log10(1 / mse).item())
@@ -140,18 +134,18 @@ for epoch in range(epochs):
     # >>>>>>>>>> ADDED: save the best model based on test PSNR >>>>>>>>>>
     if test_psnrs[-1] > best_psnr:
         best_psnr = test_psnrs[-1]
-        torch.save(model.state_dict(), "./Models/srcnn_best.pth")
+        torch.save(srcnn.state_dict(), "./Models/srcnn_best.pth")
     # <<<<<<<<<< END ADDED <<<<<<<<<<
  
 # Evaluate on the test set
 # >>>>>>>>>> ADDED: evaluate the best checkpoint, not the last epoch >>>>>>>>>>
-model.load_state_dict(torch.load("./Models/srcnn_best.pth"))
+srcnn.load_state_dict(torch.load("./Models/srcnn_best.pth"))
 # <<<<<<<<<< END ADDED <<<<<<<<<<
-model.eval()
+srcnn.eval()
 psnrs = []
 with torch.no_grad():
     for lr_img, hr_img in test_loader:
-        sr_img = model(lr_img.to(device)).clamp(0, 1)
+        sr_img = srcnn(lr_img.to(device)).clamp(0, 1)
         # >>>>>>>>>> CHANGED: crop HR to match the output >>>>>>>>>>
         hr_img = hr_img.to(device)[:, :, BORDER:-BORDER, BORDER:-BORDER]
         mse = torch.mean((sr_img - hr_img) ** 2)
@@ -159,7 +153,7 @@ with torch.no_grad():
         psnrs.append(10 * torch.log10(1 / mse).item())
 print(f"Test PSNR: {np.mean(psnrs):.2f} dB")
 # Save the trained weights
-torch.save(model.state_dict(), "./Models/srcnn.pth")
+torch.save(srcnn.state_dict(), "./Models/srcnn.pth")
 
 # Plot trainig loss
 pathlib.Path("./Plots").mkdir(exist_ok=True)
