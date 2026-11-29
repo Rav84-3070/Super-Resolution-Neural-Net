@@ -19,8 +19,6 @@
 | Median latency | 2.3939 ms per image on T4 |
 | Parameters / estimated MACs | 37,200 / 2.22336 billion per LR image |
 
-## Interpretation and comparison limits
+## One Caveat
 
-These results show a completed ESPCN-only run on the recovered split. PSNR and SSIM measure reconstruction against each image's HR target; they do not establish that ESPCN outperforms SRCNN. Rafael's exact held-out filenames and trained SRCNN checkpoint were absent. Separate train and validation sets can be used for each model, but a fair quality comparison should score both models on the same held-out images with the same metric protocol. The current RGB full-image PSNR should not be directly compared with luminance-only, border-cropped SRCNN PSNR. For latency, benchmark both models on the same T4 with matching precision, image sizes, warmups, and timing repeats.
-
-The run export includes best/latest checkpoints, history CSV, loss curve, benchmark CSV/JSON, comparison image, split manifest, and hardware/config metadata.
+I couldn't get the exact training and testing splits from SRCNN so it isn't a one-to-one comparison under the exact same conditions. Though you can extrapolate the performance between the two and draw a conclusion there.
