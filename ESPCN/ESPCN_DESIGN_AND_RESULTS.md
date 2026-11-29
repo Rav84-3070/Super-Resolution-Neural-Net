@@ -21,4 +21,4 @@
 
 ## One Caveat
 
-I couldn't get the exact training and testing splits from SRCNN so it isn't a one-to-one comparison under the exact same conditions. Though you can extrapolate the performance between the two and draw a conclusion there.
+I couldn't get the exact training and testing splits from SRCNN so it isn't a one-to-one comparison under the exact same conditions. Though you can extrapolate the performance between the two and draw a conclusion by using the MSE.
