@@ -1,0 +1,7 @@
+{
+  "gpu": "Tesla T4",
+  "pytorch": "2.14.1+cu130",
+  "cuda": "13.0",
+  "opencv": "4.14.0",
+  "scikit_image": "0.25.2"
+}

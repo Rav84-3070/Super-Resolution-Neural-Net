@@ -1,0 +1,25 @@
+{
+  "method": "ESPCN",
+  "scale": 4,
+  "device": "cuda",
+  "test_count": 198,
+  "repeats_per_image": 20,
+  "warmup_per_image": 5,
+  "parameters": 37200,
+  "conv_macs_per_image": 2223360000,
+  "lr_shape_chw": [
+    3,
+    200,
+    300
+  ],
+  "hr_shape_chw": [
+    3,
+    800,
+    1200
+  ],
+  "psnr_protocol": "RGB, full image",
+  "ssim_protocol": "RGB, full image",
+  "mean_psnr_db": 28.53030572183206,
+  "mean_ssim": 0.8037867320306373,
+  "median_image_latency_ms": 2.393920750023426
+}
