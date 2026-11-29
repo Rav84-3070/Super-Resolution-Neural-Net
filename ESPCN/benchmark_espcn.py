@@ -1,3 +1,4 @@
+
 """Test ESPCN reconstruction quality and inference speed."""
 import argparse
 import csv
@@ -60,7 +61,7 @@ def main():
     model, ckpt = get_model(args.checkpoint, device)
     pairs = pair_dataset(args.pairs, 'test', ckpt['scale'])
     first_lr, first_hr = pairs[0]
-    srcnn_comparison = isinstance(pairs, FolderPairs)
+    srcnn_comparison = isinstance(pairs, FolderPairs) and pairs.split_source == 'SRCNN'
     if min(first_hr.shape[1:]) < 7:
         p.error('SSIM requires test images at least 7x7 pixels')
     # Use the held-out images once the best checkpoint has been picked
