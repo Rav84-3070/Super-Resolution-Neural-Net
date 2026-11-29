@@ -1,19 +1,19 @@
 # ESPCN
 
-Code for the ESPCN part of our image super-resolution project. The initial focus is 4× upscaling.
+Code for the ESPCN part of our image super-resolution project, focused on 4× upscaling.
 
 ## Files
 
 - `espcn.py` - RGB ESPCN model with pixel shuffle.
-- `train_espcn.py` - trains the model, saves the best checkpoint, and plots training and validation loss.
-- `benchmark_espcn.py` - measures PSNR, SSIM, and inference time; reports parameter count and estimated convolution MACs.
-- `visualize_espcn.py` - creates side-by-side LR, ESPCN, and HR images.
-- `pairs.py` - loads prepared LR/HR arrays or matched image folders. It does not generate the dataset.
-- `ESPCN_DESIGN_AND_RESULTS.md` - explains the design choices, completed T4 run, results, and limitations.
+- `train_espcn.py` - trains the model and saves best/latest checkpoints, loss history, and curves.
+- `benchmark_espcn.py` - measures PSNR, SSIM, latency, parameter count, and estimated convolution MACs.
+- `visualize_espcn.py` - creates LR, ESPCN, and HR comparison images.
+- `pairs.py` - loads prepared pairs and creates a reproducible split.
+- `ESPCN_DESIGN_AND_RESULTS.md` - design decisions, T4 results, and limitations.
 
 ## Dataset and split
 
-Run commands from the repository root and pass the shared `Data` folder as `--pairs` to read `Data/ESPCN/hr` and `Data/ESPCN/lr/x4` directly. If `Data/SRCNN` is available, its sorted, eligible 800×1200 JPEG filenames define the split pool; each selected filename must have a matching ESPCN pair. If only recovered ESPCN data is available, the ESPCN filenames define the pool. The loader applies a seeded 80/20 split (seed 42), then reserves 10% of the remaining pool for validation. The exact held-out membership still needs to be checked against Rafael's saved filename list. The best checkpoint is selected by validation MSE. Prepared RGB NPZ files are also supported.
+Run commands from the repository root. `--pairs Data` reads `Data/ESPCN/hr` and `Data/ESPCN/lr/x4`. If `Data/SRCNN` is available, its sorted eligible 800×1200 JPEG filenames define the pool, provided matching ESPCN pairs exist. Otherwise, recovered ESPCN filenames define the pool. Seed 42 creates an 80/20 train/test split, then 10% of the remaining training pool is used for validation. Exact held-out membership has not been verified against Rafael's saved filename list. The best checkpoint is selected by validation MSE. Prepared RGB NPZ files are also supported.
 
 ## Run
 
@@ -24,4 +24,4 @@ python ESPCN/benchmark_espcn.py --pairs Data --checkpoint runs/espcn_4x/best.pt 
 python ESPCN/visualize_espcn.py --pairs Data --checkpoint runs/espcn_4x/best.pt --output runs/espcn_4x/comparisons.png
 ```
 
-The benchmark CSV identifies each held-out image by filename. When SRCNN folders define the image pool, PSNR uses luminance and excludes eight pixels from each edge. With recovered ESPCN-only folders or an NPZ file, PSNR uses RGB over the full image. RGB SSIM is reported separately. The recovered-data run is ESPCN-only and does not establish a head-to-head result. Compare quality on the same held-out filenames with the same metric protocol. Compare latency on the same device with the same precision, warmup count, and timing procedure.
+The benchmark CSV records each held-out filename. With SRCNN folders, PSNR uses luminance and an 8-pixel edge crop. With recovered ESPCN-only folders or NPZ data, PSNR uses RGB over the full image; RGB SSIM is reported separately. The recovered-data run is ESPCN-only, so it is not a head-to-head result. For fair quality comparison, score both models on the same held-out filenames and metric protocol. For latency, use the same device, precision, warmup count, and timing procedure.
