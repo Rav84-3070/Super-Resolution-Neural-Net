@@ -14,7 +14,7 @@ class ESPCN(nn.Module):
         if channels != 3:
             raise ValueError('This implementation expects RGB images (3 channels)')
         self.scale, self.channels, self.hidden = scale, channels, hidden
-        # Extract features on the small image so most of the work happens before upscaling
+        #extracts features on the small image so most of the work happens before upscaling
         self.net = nn.Sequential(
             nn.Conv2d(channels, hidden, kernel_size=5, padding=2),
             nn.Tanh(),
