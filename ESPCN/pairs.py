@@ -56,7 +56,7 @@ class FolderPairs:
         names = sorted(path.name for path in source_hr.glob('*.jpg'))
         names = np.array([name for name in names
                           if is_target_size(source_hr / name) and (source_lr / name).is_file()])
-        # Apply the seeded 80/20 split, then reserve validation images from the training pool
+        #seeded 80/20 split then reserve validation images from the training pool
         test_count = int(np.ceil(0.2 * len(names)))
         order = np.random.RandomState(42).permutation(len(names))
         test_names = names[order[:test_count]]
