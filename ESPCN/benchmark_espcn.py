@@ -1,4 +1,3 @@
-
 """Test ESPCN reconstruction quality and inference speed."""
 import argparse
 import csv
@@ -64,18 +63,18 @@ def main():
     srcnn_comparison = isinstance(pairs, FolderPairs) and pairs.split_source == 'SRCNN'
     if min(first_hr.shape[1:]) < 7:
         p.error('SSIM requires test images at least 7x7 pixels')
-    # Use the held-out images once the best checkpoint has been picked
+    #use the held-out images once the best checkpoint has been picked
     rows = []
     with torch.inference_mode():
         for i, (lr, hr) in enumerate(pairs):
             x = torch.from_numpy(lr[None]).to(device)
             target = hr.transpose(1, 2, 0)
-            # Run a few warmup passes so GPU startup does not affect timing
+            #run a few warmup passes so GPU startup does not affect timing
             for _ in range(args.warmup):
                 model(x)
             sync(device)
             durations = []
-            # Wait for each GPU pass to finish before reading the clock
+            #wait for each GPU pass to finish before reading the clock
             for _ in range(args.repeats):
                 sync(device)
                 start = perf_counter()
@@ -91,13 +90,13 @@ def main():
                 sample = pairs.names[i]
                 target_rgb = np.rint(target * 255).astype(np.uint8)
                 psnr_target = cv2.cvtColor(target_rgb, cv2.COLOR_RGB2YCrCb)[8:-8, 8:-8, 0] / 255.0
-                # Keep the predicted Y values as floats, like Rafael does for SRCNN
+                #keep the predicted Y values as floats
                 psnr_pred = (0.299 * pred[:, :, 0] + 0.587 * pred[:, :, 1] + 0.114 * pred[:, :, 2])[8:-8, 8:-8]
             rows.append({'sample': sample, 'method': 'ESPCN', 'scale': ckpt['scale'],
                          'psnr_db': float(peak_signal_noise_ratio(psnr_target, psnr_pred, data_range=1)),
                          'ssim': float(structural_similarity(target, pred, data_range=1, channel_axis=2)),
                          'median_ms': float(np.median(durations))})
-    # Save each image’s scores so we can check where the model struggles
+    # Saves each images scores so we can check where the model struggles
     target = Path(args.output)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open('w', newline='') as file:
