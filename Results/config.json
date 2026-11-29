@@ -1,0 +1,15 @@
+{
+  "pairs": "/content/espcn_project/Super-Resolution-Neural-Net-main/Data",
+  "scale": 4,
+  "max_pairs": null,
+  "epochs": 20,
+  "batch_size": 4,
+  "learning_rate": 0.001,
+  "hidden": 64,
+  "seed": 42,
+  "device": "cuda",
+  "output": "/content/espcn_4x_results",
+  "device_used": "cuda",
+  "train_count": 711,
+  "val_count": 80
+}
