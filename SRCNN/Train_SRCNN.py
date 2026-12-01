@@ -23,8 +23,6 @@ BASE_DIR = pathlib.Path(__file__).resolve().parents[1]  # change to 2 if Data is
 X_path = BASE_DIR / 'Data' / 'SRCNN' / 'lr' / 'x4'      # drop 'x4' if the LR images aren't in a subfolder
 y_path = BASE_DIR / 'Data' / 'SRCNN' / 'hr'
 
-
-
 print("HR folder:", y_path.exists())
 print("LR folder:", X_path.exists())
 
@@ -104,12 +102,6 @@ for epoch in range(epochs):
 
         total_loss += loss.item() * len(lr_batch)
 
-        # >>>>>>>>>> TEMP: progress + memory check >>>>>>>>>>
-        if epoch == 0 and i % 10 == 0:
-            peak = torch.cuda.max_memory_allocated() / 1e9
-            total = torch.cuda.get_device_properties(0).total_memory / 1e9
-            print(f"  batch {i}/{len(train_loader)}  peak GPU mem: {peak:.1f} / {total:.1f} GB", flush=True)
-        # <<<<<<<<<< END TEMP <<<<<<<<<<
     print(f"Epoch {epoch + 1}/{epochs}  loss: {total_loss / len(train_loader.dataset):.6f}")
 
     # >>>>>>>>>> ADDED: record train loss, then evaluate test loss and PSNR this epoch >>>>>>>>>>

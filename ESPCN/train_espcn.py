@@ -84,12 +84,16 @@ def main():
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
+    
+    
     chosen = ('cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu') if args.device == 'auto' else args.device
     if chosen == 'cuda' and not torch.cuda.is_available():
         parser.error('CUDA requested but unavailable')
     if chosen == 'mps' and not torch.backends.mps.is_available():
         parser.error('MPS requested but unavailable')
     device = torch.device(chosen)
+    
+    
     train_pairs = pair_dataset(args.pairs, 'train', args.scale)
     val_pairs = pair_dataset(args.pairs, 'val', args.scale)
     if args.max_pairs is not None:
@@ -99,6 +103,8 @@ def main():
         val_pairs = Subset(val_pairs, range(min(len(val_pairs), args.max_pairs)))
     train = DataLoader(train_pairs, batch_size=args.batch_size, shuffle=True)
     val = DataLoader(val_pairs, batch_size=args.batch_size)
+    
+    
     model = ESPCN(scale=args.scale, hidden=args.hidden).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
     output = Path(args.output)
@@ -106,6 +112,8 @@ def main():
     config = {**vars(args), 'device_used': str(device), 'train_count': len(train_pairs), 'val_count': len(val_pairs)}
     (output / 'config.json').write_text(json.dumps(config, indent=2))
     print(f'Device: {device}; {len(train_pairs)} training pairs, {len(val_pairs)} validation pairs')
+    
+    
     best, history = float('inf'), []
     for epoch in range(1, args.epochs + 1):
         train_mse = run_epoch(model, train, device, optimizer)

@@ -1,0 +1,5 @@
+Mean PSNR: 30.98 dB
+Mean SSIM: 0.8427
+Median Latency: 20.75 ms
+Parameters: 57281
+Estimated MACs: 53.567 G per 800x1200 input image

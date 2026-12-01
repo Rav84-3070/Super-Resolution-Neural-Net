@@ -1,0 +1,15 @@
+{
+  "pairs": "Data",
+  "scale": 4,
+  "max_pairs": 2,
+  "epochs": 2000,
+  "batch_size": 1,
+  "learning_rate": 0.001,
+  "hidden": 64,
+  "seed": 42,
+  "device": "auto",
+  "output": "C:runs/espcn",
+  "device_used": "cuda",
+  "train_count": 2,
+  "val_count": 2
+}
