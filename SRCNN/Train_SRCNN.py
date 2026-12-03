@@ -6,7 +6,7 @@ import pathlib
 import cv2
 from sklearn.model_selection import train_test_split
 import matplotlib.pyplot as plt
-from SRCNN.model import build_srcnn
+from SRCNN.srcnn import build_srcnn
 
 
 # ----- CHECK GPU -----
@@ -19,8 +19,8 @@ pathlib.Path("./Models").mkdir(exist_ok=True)
 SRCNN_PATH = pathlib.Path('./Data/SRCNN')
 
 # ----- LOAD DATASET -----
-BASE_DIR = pathlib.Path(__file__).resolve().parents[1]  # change to 2 if Data is in Machine Learning Project
-X_path = BASE_DIR / 'Data' / 'SRCNN' / 'lr' / 'x4'      # drop 'x4' if the LR images aren't in a subfolder
+BASE_DIR = pathlib.Path(__file__).resolve().parents[1]
+X_path = BASE_DIR / 'Data' / 'SRCNN' / 'lr' / 'x4'
 y_path = BASE_DIR / 'Data' / 'SRCNN' / 'hr'
 
 print("HR folder:", y_path.exists())
@@ -37,7 +37,7 @@ def load_images(folder, names):
         images.append(img.astype(np.float32) / 255.0)           # scale to [0, 1]
     return np.array(images)
 
-# Load the dataset
+# Load the images and filter out pairs with mismatched sizes
 names = sorted(p.name for p in y_path.glob('*.jpg'))
 names = [n for n in names if size(y_path / n) == size(X_path / n) == (800, 1200)]
 print("Pairs kept:", len(names))
@@ -60,12 +60,13 @@ train_loader = DataLoader(TensorDataset(to_tensor(X_train), to_tensor(y_train)),
 test_loader = DataLoader(TensorDataset(to_tensor(X_test), to_tensor(y_test)), batch_size=1)
 
 
-# ----- SRCNN MODEL -----
+# ----- SRCNN MODEL SETUP -----
 srcnn = build_srcnn().to(device)
 
 optimizer = torch.optim.Adam(srcnn.parameters(), lr=1e-4)
 
-BORDER = (9 + 5 + 5 - 3) // 2   # 8 pixels lost per side
+# Add boader cropping to the HR images to match the output size of the SRCNN model.
+BORDER = (9 + 5 + 5 - 3) // 2
 
 loss_fn = nn.MSELoss()
 
@@ -78,18 +79,17 @@ for lr_img, hr_img in test_loader:
 print(f"Input (bicubic) PSNR: {np.mean(base):.2f} dB")
 
  
-# Train
+# ----- TRAINING LOOP -----
 epochs = 2000
-# >>>>>>>>>> ADDED: per-epoch history for plots >>>>>>>>>>
 train_losses, test_losses, test_psnrs = [], [], []
-
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=1e-6)
 best_psnr = 0.0
 
-# <<<<<<<<<< END ADDED <<<<<<<<<<
 for epoch in range(epochs):
     srcnn.train()
     total_loss = 0.0
+    
+    # Train Model
     for i, (lr_batch, hr_batch) in enumerate(train_loader):
         lr_batch, hr_batch = lr_batch.to(device), hr_batch.to(device)
         hr_batch = hr_batch[:, :, BORDER:-BORDER, BORDER:-BORDER]
@@ -104,16 +104,17 @@ for epoch in range(epochs):
 
     print(f"Epoch {epoch + 1}/{epochs}  loss: {total_loss / len(train_loader.dataset):.6f}")
 
-    # >>>>>>>>>> ADDED: record train loss, then evaluate test loss and PSNR this epoch >>>>>>>>>>
     train_losses.append(total_loss / len(train_loader.dataset))
+
+    # Evaluate on the test set
     srcnn.eval()
     epoch_test_loss, epoch_psnrs = 0.0, []
     with torch.no_grad():
         for lr_img, hr_img in test_loader:
             lr_img, hr_img = lr_img.to(device), hr_img.to(device)
-            # >>>>>>>>>> ADDED: match HR to the smaller no-padding output >>>>>>>>>>
+
             hr_img = hr_img[:, :, BORDER:-BORDER, BORDER:-BORDER]
-            # <<<<<<<<<< END ADDED <<<<<<<<<<
+
             sr_img = srcnn(lr_img)
             epoch_test_loss += loss_fn(sr_img, hr_img).item() * len(lr_img)  # same loss as training
             mse = torch.mean((sr_img.clamp(0, 1) - hr_img) ** 2)            # same PSNR as final evaluation
@@ -123,49 +124,26 @@ for epoch in range(epochs):
     print(f"    test loss: {test_losses[-1]:.6f}  test PSNR: {test_psnrs[-1]:.2f} dB")
     scheduler.step()
 
-    # >>>>>>>>>> ADDED: save the best model based on test PSNR >>>>>>>>>>
+    # Save the model if it has the best PSNR so far
     if test_psnrs[-1] > best_psnr:
         best_psnr = test_psnrs[-1]
         torch.save(srcnn.state_dict(), "./Models/srcnn_best.pth")
-    # <<<<<<<<<< END ADDED <<<<<<<<<<
- 
-# Evaluate on the test set
-# >>>>>>>>>> ADDED: evaluate the best checkpoint, not the last epoch >>>>>>>>>>
-srcnn.load_state_dict(torch.load("./Models/srcnn_best.pth"))
-# <<<<<<<<<< END ADDED <<<<<<<<<<
-srcnn.eval()
-psnrs = []
-with torch.no_grad():
-    for lr_img, hr_img in test_loader:
-        sr_img = srcnn(lr_img.to(device)).clamp(0, 1)
-        # >>>>>>>>>> CHANGED: crop HR to match the output >>>>>>>>>>
-        hr_img = hr_img.to(device)[:, :, BORDER:-BORDER, BORDER:-BORDER]
-        mse = torch.mean((sr_img - hr_img) ** 2)
-        # <<<<<<<<<< END CHANGED <<<<<<<<<<
-        psnrs.append(10 * torch.log10(1 / mse).item())
-print(f"Test PSNR: {np.mean(psnrs):.2f} dB")
-# Save the trained weights
-torch.save(srcnn.state_dict(), "./Models/srcnn.pth")
 
-# Plot trainig loss
+ 
+# ---- GENERATE PLOTS -----
 pathlib.Path("./Plots").mkdir(exist_ok=True)
 
-# >>>>>>>>>> CHANGED: the original line (kept below, commented out) plotted the last
-# epoch's loss repeated for every epoch, giving a flat line. Now uses the recorded history. >>>>>>>>>>
-# plt.plot(range(1, epochs + 1), [total_loss / len(train_loader.dataset) for _ in range(epochs)], marker='o')
+# Plot training and testing loss
 plt.plot(range(1, epochs + 1), train_losses, marker='o', label="Train")
-# <<<<<<<<<< END CHANGED <<<<<<<<<<
-# >>>>>>>>>> ADDED: test loss on the same axes >>>>>>>>>>
 plt.plot(range(1, epochs + 1), test_losses, marker='o', label="Test")
 plt.legend()
-# <<<<<<<<<< END ADDED <<<<<<<<<<
 plt.title("Training Loss")
 plt.xlabel("Epoch")
 plt.ylabel("Loss")
 plt.savefig("./Plots/training_loss.png")
 plt.show()
 
-# >>>>>>>>>> ADDED: test PSNR per epoch >>>>>>>>>>
+# test PSNR per epoch
 plt.figure()
 plt.plot(range(1, epochs + 1), test_psnrs, marker='o')
 plt.title("Test PSNR")
@@ -173,4 +151,3 @@ plt.xlabel("Epoch")
 plt.ylabel("PSNR (dB)")
 plt.savefig("./Plots/test_psnr.png")
 plt.show()
-# <<<<<<<<<< END ADDED <<<<<<<<<<

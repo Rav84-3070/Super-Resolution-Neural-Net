@@ -1,0 +1,18 @@
+x4 super-resolution: PSNR (dB) and SSIM vs. ground-truth HR
+Computed on the Y channel of YCrCb, 4-pixel border shaved.
+
+Image   Method      PSNR (dB)     SSIM
+--------------------------------------
+11      bicubic         23.94   0.6805
+11      srcnn           24.72   0.7243
+11      espcn           22.80   0.6540
+
+30      bicubic         26.67   0.8817
+30      srcnn           28.49   0.9105
+30      espcn           29.49   0.9049
+
+Average
+--------------------------------------
+        bicubic         25.31   0.7811
+        srcnn           26.61   0.8174
+        espcn           26.15   0.7795

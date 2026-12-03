@@ -1,3 +1,5 @@
 
+Test images: 198
+PSNR/SSIM protocol: RGB, full image
 Mean PSNR: 28.90 dB
-Mean SSIM: 0.8267
+Mean SSIM: 0.7975

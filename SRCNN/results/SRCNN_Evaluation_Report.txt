@@ -1,5 +1,8 @@
-Mean PSNR: 30.98 dB
-Mean SSIM: 0.8427
-Median Latency: 45.86 ms
+Test images: 198
+Device: cuda
+PSNR/SSIM protocol: RGB, full image (SRCNN Y + bicubic colour)
+Mean PSNR: 30.04 dB
+Mean SSIM: 0.8272
+Median Latency: 16.87 ms (median of 20 runs per image, 5 warmups)
 Parameters: 57281
-Estimated MACs: 53.567 G per 800x1200 input image
+Estimated MACs: 55.390 G per 800x1200 image (input reflect-padded by 8 px)

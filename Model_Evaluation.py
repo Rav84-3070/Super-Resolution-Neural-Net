@@ -1,11 +1,13 @@
+from time import perf_counter
+
 from sklearn.model_selection import train_test_split
 import torch
 import pathlib
 import numpy as np
 import cv2
-from skimage.metrics import structural_similarity
+from skimage.metrics import peak_signal_noise_ratio, structural_similarity
 from PIL import Image
-from SRCNN.model import build_srcnn
+from SRCNN.srcnn import build_srcnn
 from skimage.color import rgb2ycbcr
 
 
@@ -16,6 +18,10 @@ SRCNN_WEIGHTS  = BASE_DIR / 'SRCNN' / 'Models' / 'srcnn_best.pth'
 SRCNN_DATA = BASE_DIR / 'Data' / 'SRCNN'
 ESPCN_DATA = BASE_DIR / 'Data' / 'ESPCN'
 
+# ----- EVALUATION SETTINGS -----
+PAD = 8
+WARMUP = 5
+REPEATS = 20 
 
 # ----- CHECK GPU -----
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -34,10 +40,23 @@ def size(path):
     return cv2.imread(str(path)).shape[:2]
 
 def to_y(img):
-    return rgb2ycbcr(img)[..., 0]
+    return cv2.cvtColor(img, cv2.COLOR_RGB2YCrCb)[:, :, 0] / 255.0
+
+def sync(device):
+    """Wait for queued GPU work to finish so the clock reads real compute time."""
+    if device.type == 'cuda':
+        torch.cuda.synchronize()
+    elif device.type == 'mps':
+        torch.mps.synchronize()
+
+def merge_y(bicubic_rgb, sr_y):
+    """Combine SRCNN's Y with the bicubic image's colour (Cr, Cb); return float RGB in [0, 1]."""
+    ycrcb = cv2.cvtColor(bicubic_rgb.astype(np.float32) / 255.0, cv2.COLOR_RGB2YCrCb)
+    ycrcb[:, :, 0] = sr_y
+    return np.clip(cv2.cvtColor(ycrcb, cv2.COLOR_YCrCb2RGB), 0, 1)
+
 
 # ----- LOAD DATA -----
-
 y_path = SRCNN_DATA / 'hr'
 X_path = SRCNN_DATA / 'lr' /'x4'
 
@@ -47,11 +66,12 @@ names = [n for n in names if size(y_path / n) == size(X_path / n) == (800, 1200)
 print("Pairs kept:", len(names))
 
 
-X = np.stack([np.asarray(Image.open(X_path / n).convert('RGB')) for n in names])
-y = np.stack([np.asarray(Image.open(y_path / n).convert('RGB')) for n in names])
+# Only load the test set for evaluation
+_, test_images = train_test_split(names, test_size=0.2, random_state=42)
 
-# Split the dataset into training and testing sets
-_, X_test, _, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+X_test = [np.asarray(Image.open(X_path / n).convert('RGB')) for n in test_images]
+y_test = [np.asarray(Image.open(y_path / n).convert('RGB')) for n in test_images]
+print("Test images:", len(test_images))
 
 
 # ---- EVALUATE MODELS -----
@@ -62,56 +82,57 @@ Model_Latency_values = []
 Bicubic_PSNR_values = []
 Bicubic_SSIM_values = []
 
-# Warm up
-with torch.no_grad():
-    dummy = torch.zeros(1, 1, *X_test[0].shape[:2], device=device)
-    for _ in range(3):
-        model(dummy)
-torch.cuda.synchronize()
+with torch.inference_mode():
+    for name, lr_img, hr_img in zip(names, X_test, y_test):
+        # Convert images to Y channel
+        lr_y = to_y(lr_img).astype(np.float32)
+        lr_y_padded = np.pad(lr_y, PAD, mode='reflect')
 
 
-for name, lr_img, hr_img in zip(names, X_test, y_test):
-    # Convert images to Y channel
-    lr_y = cv2.cvtColor(lr_img, cv2.COLOR_RGB2YCrCb)[:, :, 0].astype(np.float32) / 255.0
-    hr_y = cv2.cvtColor(hr_img, cv2.COLOR_RGB2YCrCb)[:, :, 0]
+        hr_rgb = hr_img.astype(np.float64) / 255.0
 
 
-    # ----- EVALUATE MODEL -----
-    # Convert to torch tensors and add batch dimension
-    lr_tensor = torch.from_numpy(lr_y)[None, None].to(device)
+        # ----- EVALUATE MODEL -----
+        # Convert to torch tensors and add batch dimension
+        lr_tensor = torch.from_numpy(lr_y_padded)[None, None].to(device)
 
-    # Inference
-    start = torch.cuda.Event(enable_timing=True)
-    end = torch.cuda.Event(enable_timing=True)
-    with torch.no_grad():
-        start.record()
-        sr_tensor = model(lr_tensor)
-        end.record()
-    torch.cuda.synchronize()
+        # Warm up GPU to avoid startup overhead in timing
+        for _ in range(WARMUP):
+            model(lr_tensor)
+        sync(device)
 
-    # Back to a uint8 (H, W) array
-    sr_y = (sr_tensor[0, 0].clamp(0, 1).cpu().numpy() * 255.0).round().astype(np.uint8)
+        # Time several passes and keep the median
+        durations = []
+        for _ in range(REPEATS):
+            sync(device)
+            start = perf_counter()
+            sr_tensor = model(lr_tensor)
+            sync(device)
+            durations.append(1000 * (perf_counter() - start))  # milliseconds
 
-    # Unpadded convs make the output smaller; crop HR to the matching center region
-    b = (hr_y.shape[0] - sr_y.shape[0]) // 2
-    hr_crop = hr_y[b:b + sr_y.shape[0], b:b + sr_y.shape[1]]
+        # Keep predictions as floats
+        sr_y = sr_tensor[0, 0].clamp(0, 1).cpu().numpy().astype(np.float64)
 
-    # Both arrays are uint8 in [0, 255], so the metrics use the same scale
-    Model_PSNR_values.append(cv2.PSNR(hr_crop, sr_y))
-    Model_SSIM_values.append(structural_similarity(hr_crop, sr_y, data_range=255))
-    Model_Latency_values.append(start.elapsed_time(end))  # milliseconds
+        assert sr_y.shape == lr_y.shape, f"{name}: output {sr_y.shape} vs image {lr_y.shape}; adjust PAD"
 
+        # SRCNN only predicts Y, so the colour channels come from the bicubic image
+        sr_rgb = merge_y(lr_img, sr_y).astype(np.float64)
 
-    # ----- EVALUATE BICUBIC INTERPOLATION -----
-    Bicubic_PSNR_values.append(cv2.PSNR(lr_img, hr_img))
-    y_bic = to_y(lr_img)
-    y_hr  = to_y(hr_img)
-    Bicubic_SSIM_values.append(structural_similarity(y_bic, y_hr, data_range=255))
-
+        # RGB, full image, data_range=1, same as the ESPCN script
+        Model_PSNR_values.append(peak_signal_noise_ratio(hr_rgb, sr_rgb, data_range=1))
+        Model_SSIM_values.append(structural_similarity(hr_rgb, sr_rgb, data_range=1, channel_axis=2))
+        Model_Latency_values.append(np.median(durations))
 
 
+        # ----- EVALUATE BICUBIC INTERPOLATION -----
+        # lr_img is already bicubic-upscaled to HR size; score it the same way
+        bic_rgb = lr_img.astype(np.float64) / 255.0
+        Bicubic_PSNR_values.append(peak_signal_noise_ratio(hr_rgb, bic_rgb, data_range=1))
+        Bicubic_SSIM_values.append(structural_similarity(hr_rgb, bic_rgb, data_range=1, channel_axis=2))
 
-# ----- VISUALIZE RESULTS -----
+
+
+# ----- REPORT RESULTS -----
 
 def count_macs(model, input_shape, device):
     """Return MACs for one forward pass of an input with shape (1, C, H, W)."""
@@ -125,14 +146,18 @@ def count_macs(model, input_shape, device):
         h.remove()
     return macs[0]
 
-macs = count_macs(model, (1, 1, 800, 1200), device)
+macs = count_macs(model, (1, 1, 800 + 2 * PAD, 1200 + 2 * PAD), device)
 
 results = [
+    f"Test images: {len(test_images)}",
+    f"Device: {device}",
+    f"PSNR/SSIM protocol: RGB, full image (SRCNN Y + bicubic colour)",
     f"Mean PSNR: {np.mean(Model_PSNR_values):.2f} dB",
     f"Mean SSIM: {np.mean(Model_SSIM_values):.4f}",
-    f"Median Latency: {np.median(Model_Latency_values):.2f} ms",
+    f"Median Latency: {np.median(Model_Latency_values):.2f} ms "
+    f"(median of {REPEATS} runs per image, {WARMUP} warmups)",
     f"Parameters: {sum(p.numel() for p in model.parameters() if p.requires_grad)}",
-    f"Estimated MACs: {macs / 1e9:.3f} G per 800x1200 input image",
+    f"Estimated MACs: {macs / 1e9:.3f} G per 800x1200 image (input reflect-padded by {PAD} px)",
 ]
 print("\n".join(results))
 
@@ -141,7 +166,9 @@ RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 (RESULTS_DIR / 'SRCNN_Evaluation_Report.txt').write_text("\n".join(results) + "\n")
 
 results = [
-    f"\nMean PSNR: {np.mean(Bicubic_PSNR_values):.2f} dB",
+    f"\nTest images: {len(test_images)}",
+    f"PSNR/SSIM protocol: RGB, full image",
+    f"Mean PSNR: {np.mean(Bicubic_PSNR_values):.2f} dB",
     f"Mean SSIM: {np.mean(Bicubic_SSIM_values):.4f}",
 ]
 print("\n".join(results))
